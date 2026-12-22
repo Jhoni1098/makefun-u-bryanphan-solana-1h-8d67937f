@@ -8,8 +8,10 @@
 // a wider ATR stop means a smaller position, capped at 20% of equity, at
 // most four concurrent breakout positions. Exits are an ATR hard stop, an
 // ATR trailing stop once the trade has moved, a momentum-fade exit, and a
-// time stop for breakouts that go nowhere. A 4-bar cooldown after any exit
-// keeps the bot from re-buying the same whipsaw.
+// time stop for breakouts that go nowhere. A 6-bar cooldown after any exit
+// keeps the bot from re-buying the same whipsaw, and a breadth gate (at
+// least 3 symbols above their EMA) keeps it in cash when an isolated
+// breakout fires against a falling universe.
 //
 // Guardrail: the competition needs at least 8 trades. If by bar 44 the
 // filled-plus-pending count is still short of a small buffer above that,
@@ -33,8 +35,9 @@ const MAX_WEIGHT_FRAC = 0.2; // under the 25% cap, leaves room for drift
 const RISK_FRAC = 0.006; // equity risked to the hard stop per breakout
 const STOP_ATR = 1.8;
 const TRAIL_ATR = 2.0;
-const MIN_EFFICIENCY = 0.22; // |net move| / sum |moves| over LOOKBACK
-const COOLDOWN_BARS = 4;
+const MIN_EFFICIENCY = 0.28; // |net move| / sum |moves| over LOOKBACK
+const MIN_BREADTH = 3; // symbols (of the universe) that must sit above their EMA
+const COOLDOWN_BARS = 6;
 const TIME_STOP_BARS = 20;
 const BUY_SLIPPAGE_BPS = 120;
 const SELL_SLIPPAGE_BPS = 200;
@@ -235,7 +238,14 @@ await runBars({
     let slots = MAX_POSITIONS - openCount;
 
     // --- breakout entries, strongest first, symbol order breaks ties ---
-    if (slots > 0) {
+    // Regime gate: isolated breakouts against a falling universe are mostly
+    // bear-market rallies that fail; require broad participation first.
+    let breadth = 0;
+    for (const { symbol } of state.hello.symbols) {
+      const s = seriesFor(symbol);
+      if (s.ema !== null && s.c.length > 0 && s.c[s.c.length - 1]! > s.ema) breadth++;
+    }
+    if (slots > 0 && breadth >= MIN_BREADTH) {
       const candidates: Candidate[] = [];
       for (const { symbol } of state.hello.symbols) {
         if (holdings.has(symbol) || !inBatch.has(symbol)) continue;
